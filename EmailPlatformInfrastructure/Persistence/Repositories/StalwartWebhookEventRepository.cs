@@ -61,51 +61,38 @@ public class StalwartWebhookEventRepository
 
 
 
+
     public async Task SaveWebhookEventAsync(
         StalwartWebhookEvent webhookEvent,
         CancellationToken cancellationToken = default)
     {
-        // Prevent duplicate webhook events.
+        // Prevent duplicate webhook deliveries.
         var existingEvent = await _context.StalwartWebhookEvents
-            .FirstOrDefaultAsync(
+            .AnyAsync(
                 x => x.EventId == webhookEvent.EventId &&
                      x.EventId != null,
                 cancellationToken);
 
-        if (existingEvent != null)
+        if (existingEvent)
             return;
 
-        // Find the original SMTP submission record.
+        // Find the original SMTP submission.
         var submission = await _context.StalwartWebhookEvents
             .FirstOrDefaultAsync(
                 x => x.QueueId == webhookEvent.QueueId &&
-                     x.EventType == "smtp.submitted" &&
-                     x.EmailJobId != null,
+                     x.EventType == "smtp.submitted",
                 cancellationToken);
 
         if (submission == null)
         {
             throw new InvalidOperationException(
-                $"No EmailJob submission record found for Stalwart QueueId {webhookEvent.QueueId}.");
+                $"No EmailJob found for Stalwart QueueId {webhookEvent.QueueId}.");
         }
 
-        if (submission.EventId == null)
-        {
-            // Update the original submission record.
-            submission.EventId = webhookEvent.EventId;
-            submission.EventType = webhookEvent.EventType;
-            submission.Payload = webhookEvent.Payload;
-            submission.ReceivedAt = webhookEvent.ReceivedAt;
-            submission.IsProcessed = true;
-            submission.ProcessedAt = DateTime.UtcNow;
-        }
-        else
-        {
-            // Create another event for the same EmailJob.
-            webhookEvent.EmailJobId = submission.EmailJobId;
+        // Every webhook event must belong to an EmailJob.
+        webhookEvent.EmailJobId = submission.EmailJobId;
 
-            _context.StalwartWebhookEvents.Add(webhookEvent);
-        }
+        _context.StalwartWebhookEvents.Add(webhookEvent);
 
         await _context.SaveChangesAsync(cancellationToken);
     }
