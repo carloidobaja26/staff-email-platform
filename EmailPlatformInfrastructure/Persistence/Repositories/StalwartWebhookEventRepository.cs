@@ -58,4 +58,58 @@ public class StalwartWebhookEventRepository
 
         await _context.SaveChangesAsync(cancellationToken);
     }
+
+
+    public async Task SaveWebhookEventAsync(
+        StalwartWebhookEvent webhookEvent,
+        CancellationToken cancellationToken = default)
+    {
+        // Avoid duplicate webhook deliveries.
+        var existingEvent = await _context.StalwartWebhookEvents
+            .FirstOrDefaultAsync(
+                x => x.EventId == webhookEvent.EventId &&
+                     x.EventId != null,
+                cancellationToken);
+
+        if (existingEvent != null)
+        {
+            return;
+        }
+
+        // Find the original SMTP submission record.
+        var submission = await _context.StalwartWebhookEvents
+            .FirstOrDefaultAsync(
+                x => x.QueueId == webhookEvent.QueueId &&
+                     x.EventType == "smtp.submitted" &&
+                     x.EventId == null,
+                cancellationToken);
+
+        if (submission != null)
+        {
+            // Update the original submission record.
+            submission.EventId = webhookEvent.EventId;
+            submission.EventType = webhookEvent.EventType;
+            submission.Payload = webhookEvent.Payload;
+            submission.ReceivedAt = webhookEvent.ReceivedAt;
+            submission.IsProcessed = true;
+            submission.ProcessedAt = DateTime.UtcNow;
+        }
+        else
+        {
+            // A subsequent event, or an event whose submission
+            // record has not been found.
+            var relatedSubmission = await _context.StalwartWebhookEvents
+                .Where(x => x.QueueId == webhookEvent.QueueId &&
+                            x.EmailJobId != null)
+                .Select(x => x.EmailJobId)
+                .FirstOrDefaultAsync(cancellationToken);
+
+            webhookEvent.EmailJobId = relatedSubmission;
+
+            _context.StalwartWebhookEvents.Add(webhookEvent);
+        }
+
+        await _context.SaveChangesAsync(cancellationToken);
+    }
+
 }

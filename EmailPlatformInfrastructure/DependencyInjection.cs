@@ -76,6 +76,10 @@ public static class DependencyInjection
         services.AddScoped<
             IStalwartWebhookEventRepository,
             StalwartWebhookEventRepository>();
+
+        services.AddScoped<
+            IStalwartWebhookService,
+            StalwartWebhookService>();
         return services;
     }
 }

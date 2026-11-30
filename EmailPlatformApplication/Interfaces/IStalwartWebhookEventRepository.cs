@@ -18,4 +18,8 @@ public interface IStalwartWebhookEventRepository
     Task AddWebhookEventAsync(
         StalwartWebhookEvent webhookEvent,
         CancellationToken cancellationToken = default);
+
+    Task SaveWebhookEventAsync(
+        StalwartWebhookEvent webhookEvent,
+        CancellationToken cancellationToken = default);
 }
