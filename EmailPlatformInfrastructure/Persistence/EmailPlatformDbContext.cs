@@ -17,6 +17,7 @@ public class EmailPlatformDbContext : DbContext
 
     public DbSet<EmailDelivery> EmailDeliveries => Set<EmailDelivery>();
     public DbSet<Tenant> Tenants => Set<Tenant>();
+    public DbSet<StalwartWebhookEvent> StalwartWebhookEvents => Set<StalwartWebhookEvent>();
 
     public DbSet<EmailWebhookEvent> EmailWebhookEvents
         => Set<EmailWebhookEvent>();

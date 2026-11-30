@@ -1,3 +1,5 @@
+
+using System.Text.RegularExpressions;
 using EmailPlatform.Application.Interfaces;
 using EmailPlatform.Application.Models;
 using MailKit.Net.Smtp;
@@ -12,13 +14,16 @@ public class EmailDeliveryProvider : IEmailProvider
 {
     private readonly EmailDeliveryOptions _options;
     private readonly ILogger<EmailDeliveryProvider> _logger;
+    private readonly IStalwartWebhookEventRepository _stalwartWebhookEventRepository;
 
     public EmailDeliveryProvider(
         IOptions<EmailDeliveryOptions> options,
-        ILogger<EmailDeliveryProvider> logger)
+        ILogger<EmailDeliveryProvider> logger,
+        IStalwartWebhookEventRepository stalwartWebhookEventRepository)
     {
         _options = options.Value;
         _logger = logger;
+        _stalwartWebhookEventRepository = stalwartWebhookEventRepository;
     }
 
     public string Name => "emaildelivery";
@@ -27,28 +32,22 @@ public class EmailDeliveryProvider : IEmailProvider
         EmailMessage message,
         CancellationToken cancellationToken = default)
     {
+        using var client = new SmtpClient();
+
         try
         {
             var mimeMessage = new MimeMessage();
 
-            var fromAddress =
-                string.IsNullOrWhiteSpace(message.From)
-                    ? _options.FromAddress
-                    : message.From;
+            var fromAddress = string.IsNullOrWhiteSpace(message.From)
+                ? _options.FromAddress
+                : message.From;
 
             mimeMessage.From.Add(
-                new MailboxAddress(
-                    _options.FromName,
-                    fromAddress));
+                new MailboxAddress(_options.FromName, fromAddress));
 
-            mimeMessage.To.Add(
-                MailboxAddress.Parse(message.To));
-
+            mimeMessage.To.Add(MailboxAddress.Parse(message.To));
             mimeMessage.Subject = message.Subject;
 
-            string tagValue = message.EmailJobId.ToString("N").ToLowerInvariant(); 
-
-            // Add the custom tag header
             if (!string.IsNullOrWhiteSpace(message.TransactionalTag))
             {
                 mimeMessage.Headers.Add(
@@ -62,14 +61,11 @@ public class EmailDeliveryProvider : IEmailProvider
                 TextBody = message.TextBody
             };
 
-            mimeMessage.Body =
-                bodyBuilder.ToMessageBody();
+            mimeMessage.Body = bodyBuilder.ToMessageBody();
 
-            using var client = new SmtpClient();
-            // TEMPORARY: Bypass SSL certificate validation for testing only.
+            // TEMPORARY: Bypass certificate validation for testing only.
             client.ServerCertificateValidationCallback =
                 (sender, certificate, chain, sslPolicyErrors) => true;
-
 
             await client.ConnectAsync(
                 _options.Host,
@@ -82,9 +78,54 @@ public class EmailDeliveryProvider : IEmailProvider
                 _options.Password,
                 cancellationToken);
 
-            await client.SendAsync(
+            // Stalwart's SMTP response may contain the queue ID.
+            var smtpResponse = await client.SendAsync(
                 mimeMessage,
                 cancellationToken);
+
+            _logger.LogInformation(
+                "Stalwart SMTP response for EmailJob {EmailJobId}: {Response}",
+                message.EmailJobId,
+                smtpResponse);
+
+            string? queueId = TryExtractQueueId(smtpResponse);
+
+            if (!string.IsNullOrWhiteSpace(queueId))
+            {
+                try
+                {
+                    // Persist the relationship through the repository.
+                    await _stalwartWebhookEventRepository.AddSubmissionAsync(
+                        message.EmailJobId,
+                        queueId,
+                        cancellationToken);
+
+                    _logger.LogInformation(
+                        "Stalwart QueueId {QueueId} linked to EmailJob {EmailJobId}",
+                        queueId,
+                        message.EmailJobId);
+                }
+                catch (Exception ex)
+                {
+                    // SMTP already accepted the email. Do not report a send
+                    // failure here, because the caller might retry and send
+                    // the same email again.
+                    _logger.LogError(
+                        ex,
+                        "Email was accepted by Stalwart, but saving its queue tracking record failed. " +
+                        "QueueId={QueueId}, EmailJobId={EmailJobId}",
+                        queueId,
+                        message.EmailJobId);
+                }
+            }
+            else
+            {
+                _logger.LogWarning(
+                    "Email was accepted by Stalwart, but its QueueId could not be extracted. " +
+                    "EmailJobId={EmailJobId}, SMTP response={Response}",
+                    message.EmailJobId,
+                    smtpResponse);
+            }
 
             await client.DisconnectAsync(
                 true,
@@ -94,7 +135,7 @@ public class EmailDeliveryProvider : IEmailProvider
             {
                 Success = true,
                 IsAccepted = true,
-                ProviderMessageId = mimeMessage.MessageId
+                ProviderMessageId = queueId ?? mimeMessage.MessageId
             };
         }
         catch (SmtpCommandException ex)
@@ -118,8 +159,7 @@ public class EmailDeliveryProvider : IEmailProvider
         {
             _logger.LogError(
                 ex,
-                "EmailDelivery SMTP protocol failed. " +
-                "EmailJobId={EmailJobId}",
+                "EmailDelivery SMTP protocol failed. EmailJobId={EmailJobId}",
                 message.EmailJobId);
 
             return new EmailSendResult
@@ -134,8 +174,7 @@ public class EmailDeliveryProvider : IEmailProvider
         {
             _logger.LogError(
                 ex,
-                "EmailDelivery SMTP unexpected error. " +
-                "EmailJobId={EmailJobId}",
+                "EmailDelivery SMTP unexpected error. EmailJobId={EmailJobId}",
                 message.EmailJobId);
 
             return new EmailSendResult
@@ -148,8 +187,36 @@ public class EmailDeliveryProvider : IEmailProvider
         }
     }
 
-    private static bool IsTransient(
-        SmtpStatusCode statusCode)
+    private static string? TryExtractQueueId(string smtpResponse)
+    {
+        if (string.IsNullOrWhiteSpace(smtpResponse))
+            return null;
+
+        // Expected format must be confirmed against the actual Stalwart
+        // response logged above.
+        var match = Regex.Match(
+            smtpResponse,
+            @"Message queued with id\s+<?([0-9a-fA-F]+)>?",
+            RegexOptions.IgnoreCase);
+
+        if (!match.Success)
+            return null;
+
+        var queueIdHex = match.Groups[1].Value;
+
+        try
+        {
+            // Convert hexadecimal SMTP queue ID to the decimal format
+            // used by the Stalwart webhook payload.
+            return Convert.ToUInt64(queueIdHex, 16).ToString();
+        }
+        catch (OverflowException)
+        {
+            return null;
+        }
+    }
+
+    private static bool IsTransient(SmtpStatusCode statusCode)
     {
         return statusCode switch
         {
