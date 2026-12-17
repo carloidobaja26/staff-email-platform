@@ -59,9 +59,6 @@ public class StalwartWebhookEventRepository
         await _context.SaveChangesAsync(cancellationToken);
     }
 
-
-
-
     public async Task SaveWebhookEventAsync(
         StalwartWebhookEvent webhookEvent,
         CancellationToken cancellationToken = default)

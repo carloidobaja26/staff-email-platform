@@ -39,7 +39,8 @@ public class StalwartWebhookController : ControllerBase
     //     });
     // }
 
-
+    // EmailPlatform --> gateway --> staltwart
+    //staltwart --> emailPlatform
     [HttpPost]
     public async Task<IActionResult> Receive(
         [FromBody] JsonElement payload,
