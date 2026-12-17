@@ -55,4 +55,6 @@ public class EmailJob
     public ICollection<EmailDelivery> Deliveries { get; set; } = new List<EmailDelivery>();
 
     public Tenant? Tenant { get; set; }
+    public ICollection<StalwartWebhookEvent> StalwartWebhookEvents { get; set; }
+    = new List<StalwartWebhookEvent>();
 }

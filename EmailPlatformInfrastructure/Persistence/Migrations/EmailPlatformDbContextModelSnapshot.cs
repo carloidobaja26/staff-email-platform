@@ -258,7 +258,7 @@ namespace EmailPlatformInfrastructure.Persistence.Migrations
                     b.Property<DateTime>("CreatedAt")
                         .HasColumnType("timestamp with time zone");
 
-                    b.Property<Guid?>("EmailJobId")
+                    b.Property<Guid>("EmailJobId")
                         .HasColumnType("uuid");
 
                     b.Property<string>("EventId")
@@ -303,7 +303,7 @@ namespace EmailPlatformInfrastructure.Persistence.Migrations
 
                     b.HasIndex("QueueId");
 
-                    b.ToTable("StalwartWebhookEvents", (string)null);
+                    b.ToTable("stalwart_webhook_events", (string)null);
                 });
 
             modelBuilder.Entity("EmailPlatform.Domain.Entities.Tenant", b =>
@@ -394,6 +394,17 @@ namespace EmailPlatformInfrastructure.Persistence.Migrations
                     b.Navigation("EmailJob");
                 });
 
+            modelBuilder.Entity("EmailPlatform.Domain.Entities.StalwartWebhookEvent", b =>
+                {
+                    b.HasOne("EmailPlatform.Domain.Entities.EmailJob", "EmailJob")
+                        .WithMany("StalwartWebhookEvents")
+                        .HasForeignKey("EmailJobId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+
+                    b.Navigation("EmailJob");
+                });
+
             modelBuilder.Entity("EmailPlatform.Domain.Entities.EmailApplication", b =>
                 {
                     b.Navigation("EmailJobs");
@@ -402,6 +413,8 @@ namespace EmailPlatformInfrastructure.Persistence.Migrations
             modelBuilder.Entity("EmailPlatform.Domain.Entities.EmailJob", b =>
                 {
                     b.Navigation("Deliveries");
+
+                    b.Navigation("StalwartWebhookEvents");
                 });
 
             modelBuilder.Entity("EmailPlatform.Domain.Entities.Tenant", b =>

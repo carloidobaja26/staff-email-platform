@@ -1,3 +1,4 @@
+
 namespace EmailPlatform.Domain.Entities;
 
 public class StalwartWebhookEvent
@@ -10,7 +11,11 @@ public class StalwartWebhookEvent
 
     public string QueueId { get; set; } = null!;
 
-    public Guid? EmailJobId { get; set; }
+    // Foreign key
+    public Guid EmailJobId { get; set; }
+
+    // Navigation property
+    public EmailJob EmailJob { get; set; } = null!;
 
     public string? Payload { get; set; }
 
